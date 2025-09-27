@@ -18,7 +18,7 @@ const app = express();
 const server = http.createServer(app);
 const io = new Server(server, {
     cors: {
-        origin: ['http://localhost:3000', '*'], // Allow React dev server
+        origin: ['http://localhost:3000', '*'],
         methods: ["GET", "POST"]
     }
 });
@@ -27,6 +27,12 @@ const PORT = process.env.PORT || 5000;
 // --- Middleware ---
 app.use(cors());
 app.use(express.json());
+
+// ❌ YE LINES REMOVE KARO (Lines 28-32 wali)
+// app.use(express.static(path.join(__dirname, 'build')));
+// app.get('*', (req, res) => {
+//   res.sendFile(path.join(__dirname, 'build', 'index.html'));
+// });
 
 // --- Database Connection ---
 mongoose.connect(process.env.MONGO_URI)
@@ -44,22 +50,22 @@ const mqttClient = mqtt.connect(`mqtts://${process.env.HIVEMQ_URL}`, mqttOptions
 const TOPICS = {
     SENSOR_DATA: 'powerline/sensor/data',
     BREAKDOWN: 'powerline/breakdown',
-    COMMAND: 'powerline/command' // FIX: Added the missing command topic
+    COMMAND: 'powerline/command'
 };
 
 // --- Helper Functions for MQTT Logic ---
 mqttClient.on('connect', () => {
-    console.log(' MQTT client connected securely to HiveMQ Cloud.');
+    console.log('⚡ MQTT client connected securely to HiveMQ Cloud.');
     mqttClient.subscribe(TOPICS.SENSOR_DATA, (err) => {
-        if (!err) console.log(` Subscribed to topic: ${TOPICS.SENSOR_DATA}`);
+        if (!err) console.log(`✅ Subscribed to topic: ${TOPICS.SENSOR_DATA}`);
     });
     mqttClient.subscribe(TOPICS.BREAKDOWN, (err) => {
-        if (!err) console.log(` Subscribed to topic: ${TOPICS.BREAKDOWN}`);
+        if (!err) console.log(`✅ Subscribed to topic: ${TOPICS.BREAKDOWN}`);
     });
 });
 
 mqttClient.on('error', (error) => {
-    console.error('MQTT Connection Error:', error);
+    console.error('❌ MQTT Connection Error:', error);
 });
 
 // 🔥 ADD HISTORY UPDATE FUNCTION
@@ -71,8 +77,8 @@ const updateCurrentHistory = async (nodeId, currentValue) => {
                 $push: { current: currentValue }
             },
             { 
-                upsert: true,  // Create if not exists
-                new: true      // Return updated document
+                upsert: true,
+                new: true
             }
         );
         
@@ -86,7 +92,7 @@ const updateCurrentHistory = async (nodeId, currentValue) => {
 };
 
 // --- Mail Cooldown Logic ---
-const lastMailSent = {}; // { nodeId: Date }
+const lastMailSent = {};
 const MAIL_COOLDOWN = 5 * 60 * 1000; // 5 minutes
 
 mqttClient.on('message', async (topic, message) => {
@@ -106,7 +112,6 @@ mqttClient.on('message', async (topic, message) => {
             const nodeId = String(data.nodeId).trim();
             console.log(`🎯 Processing nodeId: '${nodeId}'`);
             
-            // 🔥 STEP 1: Delete existing record if exists
             const deleteResult = await SensorData.deleteMany({ nodeId: nodeId });
             
             if (deleteResult.deletedCount > 0) {
@@ -115,7 +120,6 @@ mqttClient.on('message', async (topic, message) => {
                 console.log(`📝 No existing records found for nodeId: ${nodeId}`);
             }
             
-            // 🔥 STEP 2: Create fresh new record
             const newRecord = new SensorData({
                 nodeId: nodeId,
                 current: data.current,
@@ -135,12 +139,10 @@ mqttClient.on('message', async (topic, message) => {
                 relay: newRecord.relay
             });
             
-            // 🔥 STEP 3: UPDATE HISTORY (NEW ADDITION)
             if (data.current !== undefined && data.current !== null) {
                 await updateCurrentHistory(nodeId, data.current);
             }
             
-            // 🔍 VERIFICATION: Count should always be 1
             const finalCount = await SensorData.countDocuments({ nodeId: nodeId });
             console.log(`✅ Final count for nodeId '${nodeId}': ${finalCount}`);
             
@@ -154,25 +156,23 @@ mqttClient.on('message', async (topic, message) => {
         }
         
     } else if(topic === TOPICS.BREAKDOWN) {
-        // Breakdown logic remains same (always create new for history)
         try {
             const data = JSON.parse(payload);
             const newData = new Breakdown_data(data);
             await newData.save();
             
             io.emit('new-breakdown', newData);
-            console.log('Emitted "new-breakdown" event to website clients.');
+            console.log('✅ Emitted "new-breakdown" event to website clients.');
             
             const nodeId = data.nodeId;
             const now = Date.now();
 
-            // 🔥 Check cooldown
             if (!lastMailSent[nodeId] || (now - lastMailSent[nodeId]) > MAIL_COOLDOWN) {
                 const gmails=["raghavdhiman2005@gmail.com"];
                 const emailSent = await sendBreakdownAlerts(gmails, data);
                 
                 if (emailSent) {
-                    lastMailSent[nodeId] = now; // update last sent time
+                    lastMailSent[nodeId] = now;
                     console.log(`📧 Breakdown email alerts sent successfully for node ${nodeId}. Next mail allowed after ${MAIL_COOLDOWN/60000} minutes.`);
                 } else {
                     console.log('❌ Failed to send breakdown email alerts');
@@ -188,13 +188,16 @@ mqttClient.on('message', async (topic, message) => {
 });
 
 // --- Socket.IO Connection Handler ---
+// ... all your imports and middleware ...
+
+// --- Socket.IO Connection Handler ---
 io.on('connection', (socket) => {
     console.log(`✅ User connected to dashboard: ${socket.id}`);
 
     socket.on('resolve-fault', (data) => {
-        const { inNodeId ,outNodeId} = data;
+        const { inNodeId, outNodeId } = data;
         console.log(`✅ Received resolve command for node: ${inNodeId}`);
-        const commandPayload = JSON.stringify({ outNodeID:outNodeId, inNodeID: inNodeId, status: 1 });
+        const commandPayload = JSON.stringify({ outNodeID: outNodeId, inNodeID: inNodeId, status: 1 });
         console.log(commandPayload);
         mqttClient.publish(TOPICS.COMMAND, commandPayload);
     });
@@ -202,15 +205,20 @@ io.on('connection', (socket) => {
     socket.on('disconnect', () => console.log(`🔌 User disconnected: ${socket.id}`));
 });
 
-// --- API Routes & Static File Serving ---
+// ✅ API routes FIRST
 app.use('/api', apiRoutes);
 
-// --- Serve React App (for Production) ---
+// ✅ Serve static files
 app.use(express.static(path.join(__dirname, 'build')));
 
-// FIX: Use a regular expression for a more robust catch-all route
-app.get(/.*/, (req, res) => {
-  res.sendFile(path.join(__dirname, 'build', 'index.html'));
+// ✅ Catch-all for React routing (Express 5 compatible)
+app.use((req, res, next) => {
+    // If it's an API route, skip (already handled above)
+    if (req.path.startsWith('/api')) {
+        return next();
+    }
+    // Serve React app
+    res.sendFile(path.join(__dirname, 'build', 'index.html'));
 });
 
 // --- Start Server ---
